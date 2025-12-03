@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Crop Prediction</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="page-shell page-shell--split">
+        <section class="panel panel--accent panel--hero">
+            <span class="badge">Smart farming toolkit</span>
+            <h1>Plan your next harvest with confidence</h1>
+            <p class="lead">Blend your on-field measurements with our 20,000-row agronomy dataset to find the crop that thrives in your soil and climate.</p>
+            <ul class="feature-list">
+                <li><strong>20k+</strong> curated crop scenarios from diverse regions.</li>
+                <li>Precision nutrient benchmarking to highlight gaps instantly.</li>
+                <li>Visual insights that translate soil chemistry into action.</li>
+            </ul>
+            <div class="stat-group">
+                <div class="stat">
+                    <span class="stat__value">20k+</span>
+                    <span class="stat__label">Rows powering predictions</span>
+                </div>
+                <div class="stat">
+                    <span class="stat__value">7</span>
+                    <span class="stat__label">Key agronomic signals</span>
+                </div>
+            </div>
+            <p class="footnote">The model runs on a tuned RandomForest ensemble trained on open-source crop performance data.</p>
+        </section>
+
+        <main class="panel panel--form" aria-labelledby="form-heading">
+            <header class="panel__header">
+                <h2 id="form-heading">Enter your field data</h2>
+                <p class="panel__subtitle">Provide measured soil chemistry and microclimate details. We will benchmark them against the dataset and suggest the most compatible crop.</p>
+            </header>
+
+            <form action="/predict" method="post" class="form-grid">
+                <div class="form-field">
+                    <label for="soil_type">Soil type <span class="label-hint">Match the texture closest to your plot</span></label>
+                    <select name="soil_type" id="soil_type" class="control" required>
+                        {% for soil in soil_types %}
+                        <option value="{{ soil }}">{{ soil }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-field">
+                    <label for="ph">pH level <span class="label-hint">Typical ideal range: 5.5 – 7.5</span></label>
+                    <input type="number" step="0.01" name="ph" id="ph" class="control" placeholder="e.g. 6.8" required>
+                </div>
+
+                <div class="form-field">
+                    <label for="nitrogen">Nitrogen (N) <span class="label-hint">kg/ha or ppm equivalent</span></label>
+                    <input type="number" name="nitrogen" id="nitrogen" class="control" placeholder="e.g. 90" required>
+                </div>
+
+                <div class="form-field">
+                    <label for="phosphorus">Phosphorus (P) <span class="label-hint">kg/ha or ppm equivalent</span></label>
+                    <input type="number" name="phosphorus" id="phosphorus" class="control" placeholder="e.g. 40" required>
+                </div>
+
+                <div class="form-field">
+                    <label for="potassium">Potassium (K) <span class="label-hint">kg/ha or ppm equivalent</span></label>
+                    <input type="number" name="potassium" id="potassium" class="control" placeholder="e.g. 120" required>
+                </div>
+
+                <div class="form-field">
+                    <label for="temperature">Temperature (°C) <span class="label-hint">Average growing season temperature</span></label>
+                    <input type="number" name="temperature" id="temperature" class="control" placeholder="e.g. 29" required>
+                </div>
+
+                <div class="form-field">
+                    <label for="humidity">Humidity (%) <span class="label-hint">Typical mid-day reading</span></label>
+                    <input type="number" name="humidity" id="humidity" class="control" placeholder="e.g. 68" required>
+                </div>
+
+                <div class="form-field">
+                    <label for="rainfall">Rainfall (mm) <span class="label-hint">Expected rainfall during the season</span></label>
+                    <input type="number" name="rainfall" id="rainfall" class="control" placeholder="e.g. 210" required>
+                </div>
+
+                <div class="form-field">
+                    <label for="climate">Climate <span class="label-hint">Macro climate best describing your region</span></label>
+                    <select name="climate" id="climate" class="control" required>
+                        {% for climate in climate_types %}
+                        <option value="{{ climate }}">{{ climate }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-field">
+                    <label for="latitude">Latitude <span class="label-hint">Decimal degrees (positive for north)</span></label>
+                    <input type="number" step="0.0001" name="latitude" id="latitude" class="control" placeholder="e.g. 12.9716">
+                </div>
+
+                <div class="form-field">
+                    <label for="longitude">Longitude <span class="label-hint">Decimal degrees (positive for east)</span></label>
+                    <input type="number" step="0.0001" name="longitude" id="longitude" class="control" placeholder="e.g. 77.5946">
+                </div>
+
+                <div class="form-field form-field--checkbox">
+                    <label class="checkbox-label" for="use_satellite">
+                        <input type="checkbox" name="use_satellite" id="use_satellite">
+                        <span>Fuse NASA POWER satellite climate snapshot</span>
+                    </label>
+                    <p class="form-hint">When enabled, temperature, humidity, and rainfall are refreshed from the latest satellite feed for the supplied coordinates.</p>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="button button--primary">Predict best crop <span aria-hidden="true" class="button__icon">→</span></button>
+                    <p class="form-hint">Your inputs stay on this device. Refresh the page to clear the form.</p>
+                </div>
+            </form>
+
+            <footer class="panel__footer">Looking for benchmarks? Hover over the field hints for quick guidance and ideal ranges.</footer>
+        </main>
+    </div>
+</body>
+</html>

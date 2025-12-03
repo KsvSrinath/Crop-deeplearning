@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Prediction Result</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="page-shell page-shell--stack">
+        {% set lead_crop = ranked_crops[0] if ranked_crops else None %}
+        <header class="panel panel--accent result-hero">
+            <div>
+                <span class="badge">Priority recommendation</span>
+                <h1>{{ predicted_crop }}</h1>
+                <p class="lead">Ranking blends model confidence with market opportunity and harvest turnaround for <strong>{{ soil_type }}</strong> fields in a <strong>{{ climate }}</strong> climate zone.</p>
+            </div>
+            <div class="hero-meta">
+                <div class="stat">
+                    <span class="stat__value">{{ total_yield_percentage|round(1) }}%</span>
+                    <span class="stat__label">Projected suitability</span>
+                </div>
+                {% if lead_crop %}
+                <div class="stat">
+                    <span class="stat__value">{{ (lead_crop.probability * 100)|round(1) }}%</span>
+                    <span class="stat__label">Model confidence</span>
+                </div>
+                {% endif %}
+                <div class="chip-row">
+                    <span class="chip">Soil: {{ soil_type }}</span>
+                    <span class="chip">Climate: {{ climate }}</span>
+                    {% if satellite_snapshot and not satellite_snapshot.error %}
+                    <span class="chip chip--accent">Satellite data fused</span>
+                    {% elif use_satellite and satellite_snapshot and satellite_snapshot.error %}
+                    <span class="chip chip--warning">Satellite fetch failed</span>
+                    {% endif %}
+                </div>
+            </div>
+        </header>
+
+        {% if ranked_crops %}
+        <section class="panel panel--wide">
+            <div class="section-header">
+                <h2>Top 3 crop opportunities</h2>
+                <p class="panel__subtitle">Composite score combines model probability, relative market attractiveness, and time-to-harvest. Higher scores signal better near-term economic potential.</p>
+            </div>
+            <div class="top-crop-grid">
+                {% for crop in ranked_crops %}
+                <article class="top-card">
+                    <header class="top-card__header">
+                        <span class="top-card__rank">#{{ loop.index }}</span>
+                        <div>
+                            <h3>{{ crop.name }}</h3>
+                            <p class="top-card__score">Composite score {{ (crop.composite_score * 100)|round(1) }}%</p>
+                        </div>
+                    </header>
+                    <dl class="top-card__metrics">
+                        <div>
+                            <dt>Model probability</dt>
+                            <dd>{{ (crop.probability * 100)|round(1) }}%</dd>
+                        </div>
+                        <div>
+                            <dt>Market advantage</dt>
+                            <dd>Index {{ crop.market_price_index|round(2) }}</dd>
+                        </div>
+                        <div>
+                            <dt>Harvest duration</dt>
+                            <dd>{{ crop.harvest_duration_days }} days</dd>
+                        </div>
+                        <div>
+                            <dt>Expected return index</dt>
+                            <dd>{{ crop.expected_return_index|round(3) }}</dd>
+                        </div>
+                    </dl>
+                    <footer class="top-card__footer">
+                        <span class="chip chip--soft">Economic weight {{ crop.economic_contribution }}</span>
+                        <span class="chip chip--soft">Harvest weight {{ crop.harvest_contribution }}</span>
+                    </footer>
+                </article>
+                {% endfor %}
+            </div>
+        </section>
+        {% endif %}
+
+        <section class="panel panel--wide">
+            <div class="section-header">
+                <h2>Yield breakdown</h2>
+                <p class="panel__subtitle">We compare each input against the dataset benchmark for {{ predicted_crop }} and highlight how closely your field aligns.</p>
+            </div>
+            <div class="metrics-grid">
+                {% for feature in numeric_features %}
+                {% set percentage = yield_percentage[feature] %}
+                {% set user_value = user_values[loop.index0] %}
+                {% set reference_value = crop_values[loop.index0] %}
+                {% set original_value = original_inputs[feature] if original_inputs and feature in original_inputs else user_value %}
+                {% set adjusted = (user_value != original_value) %}
+                <article class="metric-card" style="--meter-progress: {{ percentage|round(0) }};">
+                    <header class="metric-card__header">
+                        <span class="metric-card__label">{{ feature }}</span>
+                        <span class="metric-card__value">{{ percentage|round(1) }}%</span>
+                    </header>
+                    <div class="meter" role="img" aria-label="{{ feature }} alignment {{ percentage|round(1) }} percent">
+                        <span class="meter__bar"></span>
+                    </div>
+                    <div class="metric-card__meta">
+                        <span class="metric-card__tag">Input: {{ user_value|round(2) }}{% if adjusted %} <span class="tag-note">(updated from {{ original_value|round(2) }})</span>{% endif %}</span>
+                        <span class="metric-card__tag metric-card__tag--muted">Benchmark: {% if reference_value is not none %}{{ reference_value|round(2) }}{% else %}N/A{% endif %}</span>
+                    </div>
+                </article>
+                {% endfor %}
+            </div>
+        </section>
+
+        {% if satellite_snapshot %}
+        <section class="panel panel--wide panel--satellite">
+            <div class="section-header">
+                <h2>Satellite-assisted climate snapshot</h2>
+                <p class="panel__subtitle">Latest NASA POWER aggregates for lat {{ latitude if latitude is not none else '—' }}, lon {{ longitude if longitude is not none else '—' }} (acquired {{ satellite_snapshot.acquired_on if satellite_snapshot and satellite_snapshot.acquired_on else 'n/a' }}).</p>
+            </div>
+            {% if satellite_snapshot.error %}
+            <div class="alert alert--warning">{{ satellite_snapshot.error }}</div>
+            {% else %}
+            <div class="satellite-grid">
+                <div class="satellite-card">
+                    <span class="satellite-label">Surface temperature</span>
+                    <strong class="satellite-value">{{ satellite_snapshot.temperature_c if satellite_snapshot.temperature_c is not none else 'n/a' }}°C</strong>
+                </div>
+                <div class="satellite-card">
+                    <span class="satellite-label">Relative humidity</span>
+                    <strong class="satellite-value">{{ satellite_snapshot.relative_humidity if satellite_snapshot.relative_humidity is not none else 'n/a' }}%</strong>
+                </div>
+                <div class="satellite-card">
+                    <span class="satellite-label">Precipitation (24h)</span>
+                    <strong class="satellite-value">{{ satellite_snapshot.precipitation_mm if satellite_snapshot.precipitation_mm is not none else 'n/a' }} mm</strong>
+                </div>
+                <div class="satellite-card satellite-card--meta">
+                    <span class="satellite-label">Source</span>
+                    <strong class="satellite-value">{{ satellite_snapshot.source }}</strong>
+                </div>
+            </div>
+            {% endif %}
+        </section>
+        {% endif %}
+
+        <section class="panel panel--wide panel--charts">
+            <div class="section-header">
+                <h2>Visual insights</h2>
+                <p class="panel__subtitle">Use the charts to spot outliers in your nutrient profile and understand how they drive overall suitability.</p>
+            </div>
+            <div class="chart-grid">
+                <div class="chart-card">
+                    <h3>Inputs vs crop benchmarks</h3>
+                    <div class="chart-wrapper">
+                        <canvas id="comparisonChart" aria-label="Bar chart comparing your inputs to crop benchmarks" role="img"></canvas>
+                    </div>
+                </div>
+                <div class="chart-card">
+                    <h3>Feature-wise suitability</h3>
+                    <div class="chart-wrapper">
+                        <canvas id="yieldChart" aria-label="Bar chart of yield percentages per feature" role="img"></canvas>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="panel panel--wide panel--table">
+            <div class="section-header">
+                <h2>Data snapshot</h2>
+                <p class="panel__subtitle">Detailed comparison of each metric across your field and the dataset reference used in the prediction.</p>
+            </div>
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Feature</th>
+                            <th>Your input</th>
+                            <th>Dataset benchmark</th>
+                            <th>Alignment</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for feature in numeric_features %}
+                        {% set percentage = yield_percentage[feature] %}
+                        {% set user_value = user_values[loop.index0] %}
+                        {% set reference_value = crop_values[loop.index0] %}
+                        <tr>
+                            <td>{{ feature }}</td>
+                            <td>{{ user_value|round(2) }}</td>
+                            <td>{% if reference_value is not none %}{{ reference_value|round(2) }}{% else %}N/A{% endif %}</td>
+                            <td>{{ percentage|round(1) }}%</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <nav class="page-actions">
+            <a href="/" class="button button--ghost">Run another prediction</a>
+        </nav>
+    </div>
+
+    <script id="chart-data" type="application/json">
+        {{ {
+            'numeric_features': numeric_features,
+            'user_values': user_values,
+            'crop_values': crop_values,
+            'yield_percentage': yield_percentage
+        } | tojson }}
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script>
+        const root = getComputedStyle(document.documentElement);
+        const accent = root.getPropertyValue('--accent').trim() || '#22c55e';
+        const secondaryAccent = root.getPropertyValue('--accent-secondary').trim() || '#38bdf8';
+        const neutral = root.getPropertyValue('--border-strong').trim() || 'rgba(148, 163, 184, 0.4)';
+        const textMuted = root.getPropertyValue('--text-muted').trim() || '#94a3b8';
+
+        const chartPayload = JSON.parse(document.getElementById('chart-data').textContent);
+        const comparisonCtx = document.getElementById('comparisonChart').getContext('2d');
+        const comparisonChart = new Chart(comparisonCtx, {
+            type: 'bar',
+            data: {
+                labels: chartPayload.numeric_features,
+                datasets: [
+                    {
+                        label: 'Your input',
+                        data: chartPayload.user_values,
+                        backgroundColor: accent,
+                        borderRadius: 6
+                    },
+                    {
+                        label: 'Crop benchmark',
+                        data: chartPayload.crop_values,
+                        backgroundColor: secondaryAccent,
+                        borderRadius: 6
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: {
+                        labels: {
+                            color: textMuted,
+                            boxWidth: 16,
+                            usePointStyle: true
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        ticks: { color: textMuted },
+                        grid: { display: false, drawBorder: false }
+                    },
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: textMuted },
+                        grid: { color: neutral, drawBorder: false }
+                    }
+                }
+            }
+        });
+
+        const yieldCtx = document.getElementById('yieldChart').getContext('2d');
+        const yieldChart = new Chart(yieldCtx, {
+            type: 'bar',
+            data: {
+                labels: Object.keys(chartPayload.yield_percentage),
+                datasets: [
+                    {
+                        label: 'Suitability %',
+                        data: Object.values(chartPayload.yield_percentage),
+                        backgroundColor: secondaryAccent,
+                        borderRadius: 6
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: {
+                        labels: {
+                            color: textMuted,
+                            boxWidth: 16,
+                            usePointStyle: true
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        ticks: { color: textMuted },
+                        grid: { display: false, drawBorder: false }
+                    },
+                    y: {
+                        beginAtZero: true,
+                        max: 100,
+                        ticks: { color: textMuted },
+                        grid: { color: neutral, drawBorder: false }
+                    }
+                }
+            }
+        });
+    </script>
+</body>
+</html>
