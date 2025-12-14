@@ -1,11 +1,10 @@
 from datetime import datetime, timedelta
-
 import numpy as np
 import pandas as pd
 import requests
 from flask import Flask, render_template, request
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.preprocessing import LabelEncoder
+from sklearn.neural_network import MLPClassifier
+from sklearn.preprocessing import LabelEncoder, StandardScaler
 
 app = Flask(__name__)
 
@@ -46,7 +45,7 @@ CROP_METADATA = {
 ECONOMIC_WEIGHT = 0.6
 HARVEST_WEIGHT = 0.4
 
-# Preprocess the data
+# Preprocess the data (exact column names from dataset)
 features = ['pH', 'Nitrogen', 'Phosphorus', 'Potassium', 'Temperature', 'Humidity', 'Rainfall']
 X = crop_data[features]
 y = crop_data['Crop_Type']
@@ -55,10 +54,108 @@ y = crop_data['Crop_Type']
 label_encoder = LabelEncoder()
 y_encoded = label_encoder.fit_transform(y)
 
-# Train the model
-model = RandomForestClassifier(n_estimators=100, random_state=42)
-model.fit(X, y_encoded)
+# Scale features for MLP
+scaler = StandardScaler()
+X_scaled = scaler.fit_transform(X)
 
+# Calculate prior distribution from training data
+crop_distribution = crop_data['Crop_Type'].value_counts(normalize=True).sort_index()
+prior_probs = np.array([crop_distribution.get(crop, 0.01) for crop in label_encoder.classes_])
+
+# Train the MLP model
+model = MLPClassifier(
+    hidden_layer_sizes=(100, 50),
+    activation='relu',
+    solver='adam',
+    max_iter=500,
+    random_state=42
+)
+model.fit(X_scaled, y_encoded)
+
+def apply_temperature_scaling(probabilities, temperature=1.8):
+    """
+    Apply temperature scaling to soften probabilities.
+    Higher temperature (>1) makes probabilities more uniform.
+    Lower temperature (<1) makes probabilities more extreme.
+    """
+    # Avoid division by zero and log(0)
+    eps = 1e-10
+    probabilities = np.array(probabilities) + eps
+    
+    # Apply temperature scaling
+    scaled_logits = np.log(probabilities) / temperature
+    scaled_probs = np.exp(scaled_logits)
+    
+    # Re-normalize to sum to 1
+    scaled_probs = scaled_probs / np.sum(scaled_probs)
+    
+    return scaled_probs
+
+def blend_with_prior(model_probs, prior_probs, alpha=0.15):
+    """
+    Blend model predictions with prior distribution.
+    alpha=0: use only model, alpha=1: use only prior
+    """
+    blended = (1 - alpha) * model_probs + alpha * prior_probs
+    blended = blended / np.sum(blended)  # Renormalize
+    return blended
+
+def calculate_prediction_uncertainty(input_features_scaled):
+    """
+    Calculate uncertainty based on how extreme the input features are.
+    Returns value between 0 (certain) and 1 (uncertain).
+    """
+    # Get original scale features
+    input_features = scaler.inverse_transform(input_features_scaled)[0]
+    
+    # Get training data statistics
+    training_data = scaler.inverse_transform(X_scaled)
+    
+    uncertainty_score = 0
+    for i, (feature, value) in enumerate(zip(features, input_features)):
+        # Calculate how far from mean (in standard deviations)
+        mean_val = np.mean(training_data[:, i])
+        std_val = np.std(training_data[:, i])
+        
+        if std_val > 0:
+            z_score = abs(value - mean_val) / std_val
+            # Uncertainty increases with distance from mean
+            # After 2 standard deviations, uncertainty increases faster
+            if z_score < 2:
+                feature_uncertainty = z_score / 4
+            else:
+                feature_uncertainty = 0.5 + (z_score - 2) / 10
+            
+            uncertainty_score += min(1.0, feature_uncertainty)
+    
+    # Average and normalize uncertainty
+    avg_uncertainty = uncertainty_score / len(features)
+    return min(0.8, avg_uncertainty)  # Cap at 0.8 to never be completely uncertain
+
+def soften_probabilities(probabilities, min_prob=0.02):
+    """
+    Ensure no probability is too low or too high for display.
+    """
+    probs = np.array(probabilities)
+    
+    # Add minimum probability to prevent zeros
+    probs = probs * (1 - min_prob * len(probs)) + min_prob
+    
+    # Cap maximum probability to prevent 100% confidence
+    max_cap = 0.75  # Changed from 0.85 to 0.75 for more realistic spread
+    max_idx = np.argmax(probs)
+    if probs[max_idx] > max_cap:
+        excess = probs[max_idx] - max_cap
+        probs[max_idx] = max_cap
+        # Distribute excess proportionally to other probabilities
+        other_probs = probs[np.arange(len(probs)) != max_idx]
+        other_sum = np.sum(other_probs)
+        if other_sum > 0:
+            probs[np.arange(len(probs)) != max_idx] += excess * (other_probs / other_sum)
+    
+    # Renormalize
+    probs = probs / np.sum(probs)
+    return probs
 
 def _clean_satellite_value(raw_value):
     """Return a sanitized float for satellite inputs, or None when unusable."""
@@ -74,7 +171,6 @@ def _clean_satellite_value(raw_value):
         return None
 
     return round(numeric, 2)
-
 
 def fetch_satellite_snapshot(latitude: float, longitude: float):
     """Retrieve recent NASA POWER data for the supplied location."""
@@ -135,7 +231,6 @@ def fetch_satellite_snapshot(latitude: float, longitude: float):
         return {'error': f'Satellite service error: {exc}'}
     except ValueError:
         return {'error': 'Satellite response returned malformed values.'}
-
 
 def rank_crops(probabilities):
     """Compose a top-three recommendation list blending probability, economics, and harvest cycle."""
@@ -231,14 +326,39 @@ def predict():
 
     # Prepare input data for the model (with any satellite adjustments applied)
     input_data = [[ph, nitrogen, phosphorus, potassium, temperature, humidity, rainfall]]
+    input_data_scaled = scaler.transform(input_data)
 
-    probabilities = model.predict_proba(input_data)[0]
-    ranked_crops = rank_crops(probabilities)
+    # Get raw probabilities from model
+    raw_probabilities = model.predict_proba(input_data_scaled)[0]
+    
+    # Calculate prediction uncertainty
+    uncertainty = calculate_prediction_uncertainty(input_data_scaled)
+    
+    # Apply temperature scaling to soften extreme probabilities
+    softened_probs = apply_temperature_scaling(raw_probabilities, temperature=1.8)
+    
+    # Blend with prior distribution for more realism
+    blended_probs = blend_with_prior(softened_probs, prior_probs, alpha=0.15)
+    
+    # If high uncertainty, flatten probabilities more
+    if uncertainty > 0.4:
+        # More uncertainty = more uniform distribution
+        flatten_factor = min(0.5, uncertainty * 0.6)
+        uniform_probs = np.ones_like(blended_probs) / len(blended_probs)
+        final_probs = (1 - flatten_factor) * blended_probs + flatten_factor * uniform_probs
+    else:
+        final_probs = blended_probs
+    
+    # Apply final softening to ensure realistic distribution
+    final_probs = soften_probabilities(final_probs, min_prob=0.02)
+    
+    # Rank crops with realistic probabilities
+    ranked_crops = rank_crops(final_probs)
 
     if ranked_crops:
         primary_crop = ranked_crops[0]['name']
     else:
-        primary_index = int(np.argmax(probabilities))
+        primary_index = int(np.argmax(final_probs))
         primary_crop = label_encoder.inverse_transform([primary_index])[0]
 
     predicted_crop_data = crop_data[crop_data['Crop_Type'] == primary_crop]
@@ -293,7 +413,8 @@ def predict():
         user_inputs=user_inputs,
         original_inputs=original_inputs,
         ranked_crops=ranked_crops,
-        probabilities=probabilities.tolist(),
+        probabilities=final_probs.tolist(),
+        prediction_uncertainty=round(float(uncertainty), 3),
         satellite_snapshot=satellite_snapshot,
         latitude=latitude,
         longitude=longitude,
